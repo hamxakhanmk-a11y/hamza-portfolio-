@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { optimizedImage } from '@/lib/imageUrl';
 
 export default function ShowEditorialView({ show, images }) {
   const projectNumber = String(show.display_order || show.id || 1).padStart(2, '0');
@@ -29,7 +30,7 @@ export default function ShowEditorialView({ show, images }) {
 
           {show.cover_image && (
             <figure className="editorial-art-frame mx-auto max-w-5xl">
-              <img src={show.cover_image} alt={show.title} className="artwork-inside-motion h-auto w-auto object-contain" />
+              <img src={optimizedImage(show.cover_image, 1920)} alt={show.title} decoding="async" className="artwork-inside-motion h-auto w-auto object-contain" />
             </figure>
           )}
 
@@ -57,7 +58,7 @@ export default function ShowEditorialView({ show, images }) {
                       </div>
                     </div>
                     <div className="editorial-art-frame">
-                      <img src={image.image_url} alt={image.caption || `${show.title} view ${index + 2}`} className="artwork-inside-motion h-auto w-auto object-contain" />
+                      <img src={optimizedImage(image.image_url, 1920)} loading="lazy" decoding="async" alt={image.caption || `${show.title} view ${index + 2}`} className="artwork-inside-motion h-auto w-auto object-contain" />
                     </div>
                   </figure>
                 );

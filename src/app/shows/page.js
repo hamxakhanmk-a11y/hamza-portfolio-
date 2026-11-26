@@ -2,6 +2,7 @@ export const dynamic = 'force-dynamic';
 
 import { createClient } from '@supabase/supabase-js';
 import Link from 'next/link';
+import { optimizedImage } from '@/lib/imageUrl';
 
 async function getShows() {
   try {
@@ -47,8 +48,10 @@ export default async function ShowsPage() {
                   <div className="relative overflow-hidden aspect-[4/3] bg-neutral-100">
                     {show.cover_image ? (
                       <img
-                        src={show.cover_image}
+                        src={optimizedImage(show.cover_image, 1080)}
                         alt={show.title}
+                        loading="lazy"
+                        decoding="async"
                         className="living-image w-full h-full object-cover"
                       />
                     ) : (

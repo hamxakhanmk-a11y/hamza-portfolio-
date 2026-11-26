@@ -184,46 +184,64 @@ export default function HomeMistTransition() {
         stir(touch.clientX, touch.clientY);
       }
 
+      const written = new WeakMap();
+      const setVar = (element, name, value) => {
+        if (!element) return;
+        let values = written.get(element);
+        if (!values) written.set(element, values = new Map());
+        if (values.get(name) === value) return;
+        values.set(name, value);
+        if (name.startsWith('--')) element.style.setProperty(name, value);
+        else element.style[name] = value;
+      };
+      canvas.style.backgroundColor = 'transparent';
+
       function draw(now) {
         frame = 0;
-        const progress = 1 - hero.getBoundingClientRect().bottom / window.innerHeight;
-        hero.style.setProperty('--sky-departure', String(Math.max(0, Math.min(1, progress))));
-        hero.style.setProperty('--hero-edge', `${THREE.MathUtils.smoothstep(progress, 0, 0.2) * window.innerHeight * 0.4}px`);
+        // reads
+        const heroRect = hero.getBoundingClientRect();
+        const heroHeight = hero.offsetHeight;
+        const skyRect = sky?.getBoundingClientRect();
         const skyHeight = sky?.offsetHeight || 1;
-        const introProgress = Math.max(0, Math.min(1, window.scrollY / skyHeight));
-        hero.style.setProperty('--hero-arrival-edge', `${gardenIntro ? 0 : (1 - introProgress) * window.innerHeight * 0.5}px`);
-        const heroArrival = Math.max(0, (window.scrollY - skyHeight) / window.innerHeight);
-        const opening = Boolean(sky && sky.getBoundingClientRect().bottom > 0);
         const gallery = document.querySelector('[data-sky-descent]');
-        const descent = Number(gallery?.dataset.descent || 0);
         const galleryRect = gallery?.getBoundingClientRect();
+        const canvasWidth = canvas.clientWidth, canvasHeight = canvas.clientHeight;
+        const viewHeight = window.innerHeight, scrollY = window.scrollY;
+        // writes
+        const progress = 1 - heroRect.bottom / viewHeight;
+        setVar(hero, '--sky-departure', Math.max(0, Math.min(1, progress)).toFixed(4));
+        setVar(hero, '--hero-edge', `${(THREE.MathUtils.smoothstep(progress, 0, 0.2) * viewHeight * 0.4).toFixed(1)}px`);
+        const introProgress = Math.max(0, Math.min(1, scrollY / skyHeight));
+        setVar(hero, '--hero-arrival-edge', `${gardenIntro ? 0 : ((1 - introProgress) * viewHeight * 0.5).toFixed(1)}px`);
+        const heroArrival = Math.max(0, (scrollY - skyHeight) / viewHeight);
+        const opening = Boolean(sky && skyRect.bottom > 0);
+        const descent = Number(gallery?.dataset.descent || 0);
         const departure = THREE.MathUtils.smoothstep(progress, 0, 1);
         const skyTone = THREE.MathUtils.smoothstep(progress, 0, 0.8);
         const skyColor = `rgb(${Math.round(6 + 134 * skyTone)} ${Math.round(58 + 126 * skyTone)} ${Math.round(91 + 117 * skyTone)})`;
-        hero.style.setProperty('--journey-sky', skyColor);
-        gallery?.style.setProperty('--journey-sky', skyColor);
-        hero.closest('main')?.style.setProperty('--journey-sky', skyColor);
-        gallery?.style.setProperty('--gallery-edge', `${(1 - departure) * window.innerHeight * 0.5}px`);
+        setVar(hero, '--journey-sky', skyColor);
+        setVar(gallery, '--journey-sky', skyColor);
+        setVar(hero.closest('main'), '--journey-sky', skyColor);
+        setVar(gallery, '--gallery-edge', `${((1 - departure) * viewHeight * 0.5).toFixed(1)}px`);
         const inDescent = galleryRect && galleryRect.top < window.innerHeight && galleryRect.bottom > 0 &&
           (descent < 1 || galleryRect.top > -window.innerHeight * HOME_DESCENT_SVH / 100);
         const arriving = Boolean(sky && heroArrival < 0.9);
-        const heroVisible = !opening && hero.getBoundingClientRect().top < window.innerHeight && hero.getBoundingClientRect().bottom > 0;
+        const heroVisible = !opening && heroRect.top < viewHeight && heroRect.bottom > 0;
         const handoff = gardenIntro && opening && introProgress > 0.68;
         const active = (handoff || heroVisible || (!gardenIntro && (opening || arriving)) || (progress > 0 && progress < 1) || inDescent) && !document.hidden && !motion.matches && !contextLost;
-        canvas.style.opacity = active && textureReady ? '1' : '0';
-        canvas.style.backgroundColor = 'transparent';
+        setVar(canvas, 'opacity', active && textureReady ? '1' : '0');
         if (!active) { last = 0; return; }
         const delta = last ? Math.min((now - last) / 1000, 0.05) : 1 / 60;
         elapsed += delta;
         last = now;
         for (let i = 0; i < trailCount; i++) strengths[i] *= Math.exp(-delta * 1.4);
-        const w = canvas.clientWidth, h = canvas.clientHeight;
+        const w = canvasWidth, h = canvasHeight;
         if (w !== width || h !== height) {
           width = w; height = h;
           renderer.setSize(w, h, false);
           renderer.getDrawingBufferSize(resolution);
         }
-        const flightProgress = window.scrollY / window.innerHeight;
+        const flightProgress = scrollY / viewHeight;
         const descentFade = 1-THREE.MathUtils.smoothstep(descent,0.55,1);
         const descentEnvelope = departure*descentFade;
         const envelope = gardenIntro ? handoff ? 0.66*THREE.MathUtils.smoothstep(introProgress,0.68,0.90) : opening ? 0 : THREE.MathUtils.lerp(0.66,1.15,departure)*descentFade : opening ? 1 : arriving ? 1-THREE.MathUtils.smoothstep(heroArrival,0,0.9) : descentEnvelope;
@@ -231,14 +249,14 @@ export default function HomeMistTransition() {
           THREE.MathUtils.lerp(0.3, 1, THREE.MathUtils.smoothstep((Math.max(0, Math.min(1, progress)) + descent) / 2, 0, 0.8));
         // The mist belongs to the banner's later stages: hidden on its first stage, it slides up from below
         // and fades in as the visitor moves on to the second stage, and stays from there.
-        const stageSpan = Math.max(1, (hero.offsetHeight - window.innerHeight) / 3);
-        const rise = gardenIntro ? THREE.MathUtils.smoothstep(-hero.getBoundingClientRect().top / stageSpan, 0.15, 1) : 1;
-        canvas.style.transform = rise < 1 ? `translateY(${((1 - rise) * 65).toFixed(2)}vh)` : '';
+        const stageSpan = Math.max(1, (heroHeight - viewHeight) / 3);
+        const rise = gardenIntro ? THREE.MathUtils.smoothstep(-heroRect.top / stageSpan, 0.15, 1) : 1;
+        setVar(canvas, 'transform', rise < 1 ? `translateY(${((1 - rise) * 65).toFixed(2)}vh)` : '');
         stirringUniforms.uCloudEnvelope.value = envelope * rise;
         stirringUniforms.uCloudSides.value = gardenIntro ? 0.60*(1-departure) : opening || arriving ? THREE.MathUtils.smoothstep(introProgress, 0.3, 1) :
           1 - THREE.MathUtils.smoothstep(progress, 0.1, 1);
-        const seam = gardenIntro ? hero.getBoundingClientRect().bottom : opening || arriving ? hero.getBoundingClientRect().top : hero.getBoundingClientRect().bottom;
-        stirringUniforms.uCloudSeam.value = 1 - seam / window.innerHeight;
+        const seam = gardenIntro ? heroRect.bottom : opening || arriving ? heroRect.top : heroRect.bottom;
+        stirringUniforms.uCloudSeam.value = 1 - seam / viewHeight;
         // Let the shader's spatial feather carry the bridge offscreen. Switching
         // it off at the viewport edge made the upper cloud patch vanish at once.
         // Fade it with the same descent envelope as the surrounding vapor.
@@ -252,7 +270,7 @@ export default function HomeMistTransition() {
         if (!disposed && !frame) frame = requestAnimationFrame(draw);
       }
       function lost(event) {
-        event.preventDefault(); contextLost = true; canvas.style.opacity = '0';
+        event.preventDefault(); contextLost = true; setVar(canvas, 'opacity', '0');
       }
       function restored() { contextLost = false; wake(); }
       window.addEventListener('scroll', wake, { passive: true });

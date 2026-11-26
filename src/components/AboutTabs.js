@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { optimizedImage } from '@/lib/imageUrl';
 
 export default function AboutTabs({ bio, statement, bioImages = [], statementImages = [], artistName }) {
   const [tab, setTab] = useState('bio');
@@ -44,7 +45,9 @@ export default function AboutTabs({ bio, statement, bioImages = [], statementIma
           ) : active.images.map((image, index) => (
             <div key={image.id} className={index === 0 ? '' : 'md:ml-10'}>
               <img
-                src={image.image_url}
+                src={optimizedImage(image.image_url, 1920)}
+                loading={index === 0 ? 'eager' : 'lazy'}
+                decoding="async"
                 alt={`${artistName} — ${active.label} ${index + 1}`}
                 className="living-image block h-auto w-full shadow-[0_6px_28px_rgba(0,0,0,0.10)]"
               />

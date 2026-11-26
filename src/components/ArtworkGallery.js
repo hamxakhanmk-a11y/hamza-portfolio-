@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { optimizedImage } from '@/lib/imageUrl';
 
 export default function ArtworkGallery({ images, title }) {
   const [selected, setSelected] = useState(0);
@@ -11,8 +12,9 @@ export default function ArtworkGallery({ images, title }) {
       <div className="w-fit max-w-full mx-auto overflow-hidden">
         <img
           key={images[selected].image_url}
-          src={images[selected].image_url}
+          src={optimizedImage(images[selected].image_url, 1920)}
           alt={title}
+          decoding="async"
           className="artwork-inside-motion w-auto max-w-full h-auto max-h-[680px] object-contain block transition-opacity duration-300"
           style={{
             mixBlendMode: 'multiply',
@@ -37,8 +39,9 @@ export default function ArtworkGallery({ images, title }) {
               }`}
             >
               <img
-                src={img.image_url}
+                src={optimizedImage(img.image_url, 256)}
                 alt={`${title} view ${i + 1}`}
+                loading="lazy"
                 className="artwork-inside-motion w-full h-full object-contain"
               />
             </button>

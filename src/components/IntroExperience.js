@@ -5,8 +5,11 @@ import { useLayoutEffect, useRef } from 'react';
 import { siteConfig } from '@/data/config';
 import HeroMedia from '@/components/HeroMedia';
 import ScarfMotion from '@/components/ScarfMotion';
+import { optimizedImage } from '@/lib/imageUrl';
 
-export default function IntroExperience({ heroImage, cameraStages, heroText }) {
+export default function IntroExperience({ heroImage: heroOriginal, cameraStages, heroText }) {
+  // the CMS stores the banner full size (about 2 MB); show the optimised version (about a tenth of that)
+  const heroImage = optimizedImage(heroOriginal, 1920);
   const rootRef = useRef(null);
   const mediaRef = useRef(null);
   const imageRef = useRef(null);

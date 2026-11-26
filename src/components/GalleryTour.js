@@ -86,6 +86,30 @@ function optimizedImage(url) {
   return `/_next/image?url=${encodeURIComponent(url)}&w=1080&q=75`;
 }
 
+const idle = () => new Promise(resolve => (
+  typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(() => resolve(), { timeout: 500 }) : setTimeout(resolve, 32)
+));
+
+// A moment when the visitor isn't scrolling, for the few heavy one-off steps (the reflections, the first hidden
+// frame). Goes ahead anyway once the gallery is about to come into view, or after 8 seconds.
+const quietMoment = root => new Promise(resolve => {
+  const events = ['scroll', 'wheel', 'touchmove', 'keydown'];
+  let timer = 0;
+  const finish = () => {
+    clearTimeout(timer); clearTimeout(cap);
+    events.forEach(name => window.removeEventListener(name, nudge));
+    resolve();
+  };
+  const nudge = () => {
+    clearTimeout(timer);
+    if (root && root.getBoundingClientRect().top < window.innerHeight * 2) return finish();
+    timer = setTimeout(finish, 450);
+  };
+  const cap = setTimeout(finish, 8000);
+  events.forEach(name => window.addEventListener(name, nudge, { passive: true }));
+  nudge();
+});
+
 const smootherstep = t => t * t * t * (t * (t * 6 - 15) + 10);
 // Slows down around each stop without ever quite stopping: a dwell, not a halt.
 const dwell = t => 0.75 * t + 0.25 * smootherstep(t);
@@ -185,6 +209,7 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
 
     (async () => {
       await splashDone(); // build the scene after the opening, so it doesn't stutter
+      await idle();
       if (disposed) return;
       const [THREE, { RoomEnvironment }, { Reflector }, { mergeGeometries }] = await Promise.all([
         import('three'),
@@ -208,6 +233,7 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       }
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, narrow ? 1.5 : light ? 1.25 : 2)); // tablets: big screens, a little less sharpness for a steady frame rate // finer sampling keeps thin edges steady while moving
       // no filmic tone curve: it drags a lit white wall down to grey; colours render as painted
+      renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
       renderer.toneMapping = THREE.NoToneMapping;
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       // The building and sun are fixed: bake this map once, not on every camera frame.
@@ -224,7 +250,31 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       scene.background = new THREE.Color(FOG);
       scene.fog = new THREE.Fog(FOG, 30, 110);
       const pmrem = new THREE.PMREMGenerator(renderer);
-      scene.environment = keep(pmrem.fromScene(new RoomEnvironment(), 0.04).texture);
+      const room = new RoomEnvironment();
+      // The soft reflections' shaders took about a second to compile on the spot, freezing the banner as it
+      // appeared. Compile them in the background first, set up exactly as fromScene() will use them: drawing
+      // into a linear half-float target. (These are three.js internals; if they ever change, this step is
+      // simply skipped and the reflections are made as before.)
+      try {
+        const linear = new THREE.WebGLRenderTarget(16, 16, { type: THREE.HalfFloatType });
+        renderer.setRenderTarget(linear);
+        pmrem._setSize(256);
+        pmrem._allocateTargets().dispose();
+        const shaders = new THREE.Scene();
+        // same geometry as fromScene() draws them on, so the prepared shaders are the ones it reuses
+        const plane = pmrem._lodMeshes?.[0]?.geometry || new THREE.PlaneGeometry();
+        for (const material of [pmrem._blurMaterial, pmrem._ggxMaterial]) if (material) shaders.add(new THREE.Mesh(plane, material));
+        await renderer.compileAsync(shaders, new THREE.OrthographicCamera());
+        await renderer.compileAsync(room, new THREE.PerspectiveCamera(90, 1, 0.1, 100));
+        renderer.setRenderTarget(null);
+        linear.dispose();
+      } catch {
+        renderer.setRenderTarget(null);
+      }
+      if (disposed) return;
+      await quietMoment(rootRef.current);
+      if (disposed) return;
+      scene.environment = keep(pmrem.fromScene(room, 0.04).texture);
       scene.environmentIntensity = 0.4;
       pmrem.dispose();
 
@@ -522,6 +572,10 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
           [7, 2.1, -14.1], { rotation: [0, 0, Math.PI / 2] });
         for (const x of [4.35, 7, 9.65]) archMolding([x, 0, -14.1], 1.1, 2.1, Math.PI / 2, 0);
       };
+      // The rooms are built in steps with a breather between them: built in one go they took over a second on
+      // phones, freezing the banner's scrolling.
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // ── Entrance hall: x -4..4, z 0..-16, 6 high ──
       floor(-4, 4, 9, -16);
       // Full-height entrance returns hide the exposed ends of the interior walls.
@@ -549,12 +603,16 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       };
       block(-1.2, 1.2, 0, 0.42, -13.2, -14.4, stepMat); // bench
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // ── Corridor: x 4..10, z -13..-15.2, 3.2 high ──
       floor(4, 10, -13, -15.2);
       wallZ(-13, 4.15, 9.85, 0, 3.2);
       wallZ(-15.2, 4.15, 9.85, 0, 3.2);
       corridorVault();
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // ── Great hall: x 10..44, z -9.1..-19.1, 7 high, oval skylights, benches down the middle ──
       floor(10, 44, -9.1, -19.1);
       wallX(10, -9.1, -19.1, 0, 7, [-13, -15.2, 3.2]);
@@ -566,6 +624,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         block(x - w / 2, x + w / 2, 0, 0.45, z - d / 2, z + d / 2, stepMat);
       }
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // ── Side hall: x 44..62, z -10.1..-18.1, 7 high; then the stair hall rising to the first floor ──
       floor(44, 62, -10.1, -18.1);
       wallZ(-10.1, 44, 62, 0, 7);
@@ -588,6 +648,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       // tall window facing the top of the stairs
       glazing('x', 78.4, -10.1, -18.1, UPPER, TOP);
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // ── Glass hall (first floor): x 70.4..78.4, z -18.1..-50, glass on the left, paintings on the right ──
       block(70.4, 78.4, UPPER - 0.4, UPPER, -50, -10.1, floorMat);
       wallX(78.4, -18.1, -50, UPPER, TOP);
@@ -633,6 +695,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         archMolding([place.pos[0],base,place.pos[2]],1.48,3.1,place.yaw,0.52);
       }
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // Ivory amphora vases on pedestals in the empty bays beside the route.
       const vaseMat = stoneSurface(0.55, 0.14);
       const pedestalVase = (x, z, base = 0, yaw = 0) => {
@@ -659,6 +723,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       pedestalVase(52,-16.9);
       pedestalVase(72,-46,UPPER,Math.PI/2);
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // Batch stationary architecture by material and shadow settings. The reflective
       // floor renders this scene again, so reducing draw calls benefits both passes.
       scene.updateMatrixWorld(true);
@@ -694,6 +760,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         host.dataset.staticMeshesAfter = String(architectureAfter);
       }
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // Low-opacity planar reflections show the real paintings and pillars in polished stone.
       // Only the current floor renders a reflection, bounding the extra render cost.
       const floorReflections = [];
@@ -773,6 +841,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       shimmer([52, 3.8, -17.926], [0, 0, 0], 6, 3.8, 3.7, 0.22);
       shimmer([74.4, UPPER + 0.023, -37], [-Math.PI / 2, 0, 0], 4.8, 6, 6.2, 0.18);
 
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // One sun casts a consistent pattern; open-sky and bounce light reach both walls.
       const ambient = new THREE.AmbientLight(0xfffcf5, 0.45);
       const hemisphere = new THREE.HemisphereLight(0xf5f9ff, 0xfff8ed, 1.15);
@@ -839,6 +909,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         return mesh;
       };
       const X = [1, 0, 0], NX = [-1, 0, 0], Y = [0, 1, 0], NY = [0, -1, 0], Z = [0, 0, 1], NZ = [0, 0, -1];
+      await idle(); // let scrolling run between the building steps
+      if (disposed) return;
       // Floor contact and doorway recesses, in addition to the wall corner shading.
       strip(bandMat, [-3.82, 0.025, 0], [-3.82, 0.025, -16], X, Y, 0.65);
       strip(bandMat, [3.82, 0.025, 0], [3.82, 0.025, -16], NX, Y, 0.65);
@@ -1376,6 +1448,28 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         const hit = pick(event);
         if (hit) router.push(`/portfolio/${hit.userData.id}`);
       };
+      const textures = new Set();
+      scene.traverse(object => {
+        for (const material of [].concat(object.material || [])) {
+          const values = [...Object.values(material), ...Object.values(material.uniforms || {}).map(u => u?.value)];
+          for (const value of values) if (value?.isTexture && !value.isRenderTargetTexture && value.image) textures.add(value);
+        }
+      });
+      for (const texture of textures) {
+        if (typeof texture.image.decode === 'function') await texture.image.decode().catch(() => {});
+        await idle();
+        if (disposed) return;
+        renderer.initTexture(texture);
+      }
+      await idle();
+      await renderer.compileAsync(scene, camera).catch(() => {});
+      await quietMoment(rootRef.current);
+      if (disposed) return;
+      resize();
+      readScroll();
+      current = target;
+      renderer.render(scene, camera);
+
       renderer.domElement.addEventListener('pointermove', onMove);
       renderer.domElement.addEventListener('click', onClick);
 
