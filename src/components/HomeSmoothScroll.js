@@ -8,7 +8,7 @@ export default function HomeSmoothScroll() {
   useEffect(() => {
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let disposed = false, instance, frame;
-    let busy = false, landing = false, waitingForGallery = false, lastWheel = -Infinity, releaseAt = 0;
+    let busy = false, landing = false, waitingForGallery = false, waitingSince = 0, lastWheel = -Infinity, releaseAt = 0;
     let touchY = null, touchHandled = false;
     const bounds = () => {
       const element = document.querySelector('[data-hero-stages]');
@@ -21,12 +21,20 @@ export default function HomeSmoothScroll() {
     // The "Enter the Collection" button asks for a quicker glide that visibly starts moving at once, so a
     // visitor who clicks sees it respond; scrolling past the last stage keeps the slow cinematic descent.
     let quickDescent = false;
-    const descend = (quick = quickDescent) => {
+    // Waits for the 3D gallery to be ready, but never longer than GALLERY_WAIT_MS: on a slow phone or connection
+    // the page used to sit frozen at the last banner stage until the gallery finished loading. Past that it
+    // glides down anyway, onto the gallery's loading screen.
+    const GALLERY_WAIT_MS = 2500;
+    const descend = (quick = quickDescent, force = false) => {
       const gallery = document.getElementById('gallery-tour');
       quickDescent = quick;
       if (!instance || busy) return;
       if (!gallery) { instance.scrollTo(document.getElementById('gallery') || bounds()?.end + window.innerHeight, { duration: 1.5 }); return; }
-      if (gallery.dataset.ready !== 'true') { waitingForGallery = true; return; }
+      if (gallery.dataset.ready !== 'true' && !force) {
+        if (!waitingForGallery) waitingSince = performance.now();
+        waitingForGallery = true;
+        return;
+      }
       waitingForGallery = false;
       busy = true;
       quickDescent = false;
@@ -36,7 +44,10 @@ export default function HomeSmoothScroll() {
         onComplete: () => { landing = true; },
       });
     };
-    const navigate = (direction, event) => {
+    // `at` is when the input happened. Wheel events carry the time they were made, which stays right even when
+    // the page is busy for a moment (the gallery building in the background): measured on arrival instead, one
+    // flick of the wheel could look like two and jump two stages at once.
+    const navigate = (direction, event, at = performance.now()) => {
       if (!instance || motion.matches) return;
       const range = bounds();
       if (!range) return;
@@ -46,7 +57,7 @@ export default function HomeSmoothScroll() {
       const stage = Math.round((y - range.start) / Math.max(1, range.end - range.start) * 3);
       if (direction < 0 && stage === 0) return;
       consume(event);
-      if (performance.now() < releaseAt) return;
+      if (at < releaseAt) return;
       if (direction > 0 && stage === 3) { descend(); return; }
       busy = true;
       instance.scrollTo(range.start + Math.min(3, Math.max(0, stage + direction)) * (range.end - range.start) / 3, {
@@ -58,13 +69,13 @@ export default function HomeSmoothScroll() {
     const wheel = event => {
       if (splashing()) { consume(event); return; }
       if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-      const now = performance.now(), gap = now - lastWheel;
+      const now = event.timeStamp || performance.now(), gap = now - lastWheel;
       lastWheel = now;
       const range = bounds();
       if (!motion.matches && (busy || waitingForGallery || (range && window.scrollY <= range.end + 2 && window.scrollY >= range.start - 2 && gap < 180))) {
         consume(event); return;
       }
-      navigate(Math.sign(event.deltaY), event);
+      navigate(Math.sign(event.deltaY), event, now);
     };
     const key = event => {
       if (splashing()) { consume(event); return; }
@@ -125,10 +136,12 @@ export default function HomeSmoothScroll() {
       instance.on('scroll', ScrollTrigger.update);
       const tick = time => {
         instance.raf(time);
-        if (waitingForGallery && document.getElementById('gallery-tour')?.dataset.ready !== 'false') {
-          waitingForGallery = false; descend();
+        const gallery = document.getElementById('gallery-tour');
+        if (waitingForGallery && (gallery?.dataset.ready !== 'false' || time - waitingSince > GALLERY_WAIT_MS)) {
+          waitingForGallery = false; descend(quickDescent, true);
         }
-        if (landing && Number(document.getElementById('gallery-tour')?.dataset.descent) >= 0.999) {
+        // the gallery reports when its camera has landed; one still loading can't, so don't wait on it
+        if (landing && (gallery?.dataset.ready !== 'true' || Number(gallery.dataset.descent) >= 0.999)) {
           landing = false; busy = false; releaseAt = performance.now() + 180;
         }
         frame = requestAnimationFrame(tick);
