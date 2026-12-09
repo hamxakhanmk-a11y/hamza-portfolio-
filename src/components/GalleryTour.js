@@ -86,8 +86,11 @@ function optimizedImage(url) {
   return `/_next/image?url=${encodeURIComponent(url)}&w=1080&q=75`;
 }
 
+// A pause between the building steps so scrolling keeps running. While the banner animates the browser is
+// rarely fully idle, so the wait is kept short: it used to be up to half a second per step, which (with a step
+// per painting) held the gallery back for ten seconds or more and left the banner waiting for it.
 const idle = () => new Promise(resolve => (
-  typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(() => resolve(), { timeout: 500 }) : setTimeout(resolve, 32)
+  typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback(() => resolve(), { timeout: 120 }) : setTimeout(resolve, 32)
 ));
 
 // A moment when the visitor isn't scrolling, for the few heavy one-off steps (the reflections, the first hidden
@@ -132,7 +135,7 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
   const [status, setStatus] = useState('loading'); // loading | ready | unsupported
   const [stop, setStop] = useState(0);
   const [hovering, setHovering] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const progressRef = useRef(null); // the progress bar, updated directly so scrolling doesn't re-render the gallery
   const [descending, setDescending] = useState(descendFromSky);
   const [night, setNight] = useState(false); // the visitor's Day / Night switch; every visit starts in daylight
   const [tiltAsk, setTiltAsk] = useState(false); // iPhones need a tap to allow tilt-to-look
@@ -231,7 +234,13 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         setStatus('unsupported');
         return;
       }
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, narrow ? 1.5 : light ? 1.25 : 2)); // tablets: big screens, a little less sharpness for a steady frame rate // finer sampling keeps thin edges steady while moving
+      // Sharpness starts at most 1.5× (2× on a large retina screen meant drawing four times the pixels, with
+      // antialiasing, twice over for the floor reflection) and drops further by itself on a computer that
+      // can't keep up; see the frame timing in tick().
+      const maxPixelRatio = Math.min(window.devicePixelRatio, narrow ? 1.5 : light ? 1.25 : 1.5);
+      const minPixelRatio = Math.min(maxPixelRatio, light ? 0.75 : 1);
+      let pixelRatio = maxPixelRatio;
+      renderer.setPixelRatio(pixelRatio);
       // no filmic tone curve: it drags a lit white wall down to grey; colours render as painted
       renderer.debug.checkShaderErrors = process.env.NODE_ENV !== 'production';
       renderer.toneMapping = THREE.NoToneMapping;
@@ -1158,6 +1167,8 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
       let visible = true;
       let frameId = 0;
       let lastTime = performance.now();
+      let lastRender = 0;
+      let slowFrames = 0, fastFrames = 0; // for lowering (or restoring) the sharpness to keep a steady frame rate
       let cameraRotation = null;
       let nightMix = 0;
       const lerp = THREE.MathUtils.lerp;
@@ -1223,7 +1234,10 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         if (target !== previous && performance.now() > ownScrollUntil) { direction = Math.sign(target - previous); landing = false; }
         lastScrollAt = performance.now();
         inTour = distance >= descentTravel && p > 0 && distance - descentTravel < tourTravel - 1;
-        if (Math.abs(p - lastProgress) > 0.002) { lastProgress = p; setProgress(p); }
+        if (Math.abs(p - lastProgress) > 0.002) {
+          lastProgress = p;
+          if (progressRef.current) progressRef.current.style.width = `${p * 100}%`;
+        }
       };
 
       const resize = () => {
@@ -1397,7 +1411,24 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
         floorReflections[1].visible = current >= 0 && camera.position.y >= UPPER + 0.5;
         if (!reducedMotion) for (const material of shimmerMaterials) material.uniforms.uTime.value += elapsed;
         if (!reducedMotion && nightMix > 0) for (const material of sparkleMats) material.uniforms.uTime.value += elapsed;
-        renderer.render(scene, camera);
+        // At rest (camera still, nothing fading) only the slow clouds move, so 30 frames a second is plenty;
+        // that halves the work while the visitor looks at a painting.
+        const settled = velocity === 0 && current === target && exitMix < 0.0005 && nightMix === wantNight &&
+          sway.x === sway.tx && sway.y === sway.ty && Math.abs(tilt.tx - tilt.x) < 0.0005 && Math.abs(tilt.ty - tilt.y) < 0.0005;
+        if (!settled || now - lastRender > 30) {
+          renderer.render(scene, camera);
+          lastRender = now;
+          // Adaptive sharpness: frames taking over ~25 ms (under 40 fps) for a while lower the resolution a
+          // step; a long run of quick frames raises it again, never above where it started.
+          if (!settled && elapsed < 0.2) {
+            if (elapsed > 0.025) { slowFrames++; fastFrames = 0; } else if (elapsed < 0.0175) { fastFrames++; slowFrames = Math.max(0, slowFrames - 1); }
+            if (slowFrames > 45 && pixelRatio > minPixelRatio) {
+              pixelRatio = Math.max(minPixelRatio, pixelRatio - 0.25); slowFrames = 0; renderer.setPixelRatio(pixelRatio); resize();
+            } else if (fastFrames > 600 && pixelRatio < maxPixelRatio) {
+              pixelRatio = Math.min(maxPixelRatio, pixelRatio + 0.25); fastFrames = 0; renderer.setPixelRatio(pixelRatio); resize();
+            }
+          }
+        }
         const nearest = Math.max(0, Math.round(current));
         const isDescending = current < -0.01;
         if (isDescending !== wasDescending) { wasDescending = isDescending; setDescending(isDescending); }
@@ -1648,7 +1679,7 @@ export default function GalleryTour({ slots, artistName, descendFromSky = false,
 
 
         <div className="gallery-stage-edge absolute inset-x-0 h-0.5 bg-[#075f8f]/10" aria-hidden="true">
-          <div className="h-full bg-[#075f8f]/50" style={{ width: `${progress * 100}%` }} />
+          <div ref={progressRef} className="h-full bg-[#075f8f]/50" style={{ width: '0%' }} />
         </div>
       </div>
     </section>
